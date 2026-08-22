@@ -5,6 +5,7 @@ import {
   type StimulationControllerOptions,
 } from '../controllers/StimulationController.ts';
 import { DEFAULT_CONFIG, type GameConfig } from '../game/GameState.ts';
+import type { RenderTheme } from '../game/Renderer.ts';
 import { DEFAULT_SIMULATED_EMG, type SimulatedEmgOptions } from '../hardware/SimulatedEmgDevice.ts';
 import {
   DEFAULT_HHI_OPTIONS,
@@ -48,6 +49,9 @@ export interface AppConfig {
    */
   enforceSafetyLimitsInSimulation: boolean;
 
+  /** Visual style. See `RenderTheme`. */
+  renderTheme: RenderTheme;
+
   showBotVision: boolean;
   /** Attach a full state snapshot to every logged event. */
   logGameState: boolean;
@@ -69,6 +73,7 @@ export function defaultConfig(): AppConfig {
     keyboardButtonKey: 'KeyB',
     websocketUrl: 'ws://localhost:8765',
     enforceSafetyLimitsInSimulation: false,
+    renderTheme: 'arcade',
     showBotVision: true,
     logGameState: true,
   };

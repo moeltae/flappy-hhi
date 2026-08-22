@@ -467,6 +467,7 @@ export class App {
         : this.config.safety,
     );
     this.session.logger.options.attachGameState = this.config.logGameState;
+    this.renderer.theme = this.config.renderTheme;
     this.session.stimulation.defaultDurationMs = this.config.stimController.stimulusDurationMs;
 
     if (this.bot) {

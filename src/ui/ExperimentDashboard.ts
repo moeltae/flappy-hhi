@@ -47,6 +47,7 @@ export class ExperimentDashboard {
       ['score', 'Score'],
       ['best', 'Best this session'],
       ['alive', 'State'],
+      ['flapRate', 'Flaps / s'],
       ['birdY', 'Bird Y'],
       ['birdVy', 'Bird velocity Y'],
       ['gap', 'Next gap'],
@@ -130,6 +131,24 @@ export class ExperimentDashboard {
       'alive',
       session.paused ? 'paused' : state.alive ? 'running' : 'game over',
       session.paused ? 'warn' : state.alive ? 'ok' : 'bad',
+    );
+    // The stimulation budget, live. In a mediated run this is how often the
+    // participant is being stimulated, which is the number that decides whether
+    // a protocol is acceptable.
+    //
+    // Both figures are shown because the rate is bursty: the bot coasts, then
+    // flaps several times to absorb a step between gaps. A short window reads
+    // 2.8/s inside a burst on a course whose real cost is 1.1/s, so the session
+    // average is the budget and the window is the peak load.
+    const sessionRate =
+      state.simTimeMs > 0 ? session.engine.totalFlaps / (state.simTimeMs / 1000) : 0;
+    const windowRate = session.engine.recentFlapRate(15);
+    this.game.set(
+      'flapRate',
+      state.simTimeMs > 500
+        ? `${sessionRate.toFixed(2)}  (15 s: ${windowRate.toFixed(2)})`
+        : '—',
+      sessionRate > 2.5 ? 'bad' : sessionRate > 1.5 ? 'warn' : 'ok',
     );
     this.game.set('birdY', state.birdY.toFixed(1));
     this.game.set('birdVy', `${state.birdVelocityY.toFixed(0)} px/s`);

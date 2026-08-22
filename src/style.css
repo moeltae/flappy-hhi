@@ -98,7 +98,10 @@ button, input, select { font: inherit; color: inherit; }
 .stage { position: relative; }
 .game-canvas {
   width: 100%;
-  aspect-ratio: 480 / 640;
+  /* Placeholder only: Renderer sets the real ratio, which includes the ground
+     strip drawn below the death line. */
+  aspect-ratio: 240 / 348;
+  image-rendering: pixelated;
   display: block;
   border: 1px solid var(--border);
   border-radius: 6px;

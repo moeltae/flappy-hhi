@@ -34,6 +34,10 @@ export class GameEngine {
 
   private tick = 0;
   private aliveTicks = 0;
+  /** Consecutive ticks currently overlapping a pipe, for `collisionGraceMs`. */
+  private overlapTicks = 0;
+  /** Simulation times of recent flaps, for the required-flap-rate readout. */
+  private flapTimes: number[] = [];
   private score = 0;
   private alive = true;
   private flappedThisTick = false;
@@ -64,6 +68,8 @@ export class GameEngine {
     this.alive = true;
     this.flappedThisTick = false;
     this.flapCount = 0;
+    this.overlapTicks = 0;
+    this.flapTimes = [];
     this.cachedState = this.buildState();
   }
 
@@ -100,7 +106,11 @@ export class GameEngine {
     }
 
     this.flappedThisTick = flap;
-    if (flap) this.flapCount++;
+    if (flap) {
+      this.flapCount++;
+      this.flapTimes.push(this.simTimeMs);
+      if (this.flapTimes.length > 256) this.flapTimes.shift();
+    }
 
     integrate(this.bird, this.config, this.dt, flap);
     this.pipes.update(this.dt);
@@ -132,8 +142,29 @@ export class GameEngine {
     return this.cachedState;
   }
 
+  /**
+   * Collision radius. Never larger than the drawn body, so this can only ever
+   * make the game more forgiving than it looks.
+   */
+  get collisionRadius(): number {
+    return this.config.birdRadius * Math.min(1, Math.max(0.05, this.config.hitboxScale));
+  }
+
+  /** Flaps per second over the trailing window -- the stimulation budget. */
+  recentFlapRate(windowSec = 5): number {
+    const cutoff = this.simTimeMs - windowSec * 1000;
+    let n = 0;
+    for (let i = this.flapTimes.length - 1; i >= 0; i--) {
+      if (this.flapTimes[i] < cutoff) break;
+      n++;
+    }
+    const elapsed = Math.min(windowSec, this.simTimeMs / 1000);
+    return elapsed > 0 ? n / elapsed : 0;
+  }
+
   private resolveBounds(): void {
-    const { birdRadius, height, ceilingKills } = this.config;
+    const { height, ceilingKills } = this.config;
+    const birdRadius = this.collisionRadius;
     if (this.bird.y - birdRadius <= 0) {
       if (ceilingKills) {
         this.alive = false;
@@ -149,24 +180,43 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Pipe collisions, with a grace window.
+   *
+   * Overlap alone does not kill: the bird has to stay inside a pipe for
+   * `collisionGraceMs` before the run ends, so a flap that arrives slightly
+   * late can still pull it out. That is exactly the failure mode a stimulated
+   * human actuator produces, which is why the forgiveness is temporal here
+   * rather than spatial. The ground has no grace -- it is a hard floor.
+   */
   private resolveCollisions(): void {
     if (!this.alive) return;
-    const { birdX, birdRadius, pipeWidth, height } = this.config;
+    const { birdX, pipeWidth, height, collisionGraceMs } = this.config;
+    const birdRadius = this.collisionRadius;
+
+    let overlapping = false;
     for (const pipe of this.pipes.all()) {
       if (pipe.x > birdX + birdRadius) break;
       if (pipe.x + pipeWidth < birdX - birdRadius) continue;
-      const hitTop = circleRectOverlap(
-        birdX, this.bird.y, birdRadius, pipe.x, 0, pipeWidth, pipe.gapTop,
-      );
-      const hitBottom = circleRectOverlap(
-        birdX, this.bird.y, birdRadius,
-        pipe.x, pipe.gapBottom, pipeWidth, height - pipe.gapBottom,
-      );
-      if (hitTop || hitBottom) {
-        this.alive = false;
-        return;
+      if (
+        circleRectOverlap(birdX, this.bird.y, birdRadius, pipe.x, 0, pipeWidth, pipe.gapTop) ||
+        circleRectOverlap(
+          birdX, this.bird.y, birdRadius,
+          pipe.x, pipe.gapBottom, pipeWidth, height - pipe.gapBottom,
+        )
+      ) {
+        overlapping = true;
+        break;
       }
     }
+
+    if (!overlapping) {
+      this.overlapTicks = 0;
+      return;
+    }
+    this.overlapTicks++;
+    const graceTicks = Math.floor((collisionGraceMs / 1000) * this.config.simHz);
+    if (this.overlapTicks > graceTicks) this.alive = false;
   }
 
   private resolveScore(): void {
@@ -180,7 +230,8 @@ export class GameEngine {
   }
 
   private buildState(): GameState {
-    const { birdX, birdRadius, pipeWidth, height, gravity, flapImpulse, pipeSpeed } = this.config;
+    const { birdX, birdRadius, pipeWidth, height, gravity, drag, flapImpulse, pipeSpeed } =
+      this.config;
     const next = this.pipes.next(birdX, birdRadius);
     const pipes: PipeSnapshot[] = this.pipes.snapshot();
 
@@ -205,7 +256,9 @@ export class GameEngine {
       flapped: this.flappedThisTick,
       birdX,
       birdRadius,
+      collisionRadius: this.collisionRadius,
       gravity,
+      drag,
       flapImpulse,
       pipeSpeed,
       pipeWidth,

@@ -57,6 +57,10 @@ export interface TrialResult {
 
   /** movements / stimRequested. The headline number for "did it work?". */
   commandSuccessRate: number;
+  /** Flaps actually executed per second of survival. */
+  flapsPerSec: number;
+  /** Stimulations requested per second of survival -- the participant's load. */
+  stimPerSec: number;
 
   latencyMedianMs: number;
   latencyMeanMs: number;
@@ -81,6 +85,8 @@ export interface ConditionSummary {
   meanStimRejected: number;
   commandSuccessRate: number;
   meanMissed: number;
+  flapsPerSec: number;
+  stimPerSec: number;
 
   latencyMedianMs: number;
   latencyMeanMs: number;
@@ -315,6 +321,8 @@ export class TrialRunner {
       missed: counters?.missed ?? 0,
       unattributed: counters?.unattributed ?? 0,
       commandSuccessRate: stimRequested > 0 ? movements / stimRequested : NaN,
+      flapsPerSec: state.simTimeMs > 0 ? session.engine.totalFlaps / (state.simTimeMs / 1000) : NaN,
+      stimPerSec: state.simTimeMs > 0 ? stimRequested / (state.simTimeMs / 1000) : NaN,
       latencyMedianMs: total.median,
       latencyMeanMs: total.mean,
       latencyP95Ms: total.p95,
@@ -381,6 +389,8 @@ export function summarise(
         meanStimRejected: mean(list.map((r) => r.stimRejected)),
         commandSuccessRate: requested > 0 ? movements / requested : NaN,
         meanMissed: mean(list.map((r) => r.missed)),
+        flapsPerSec: mean(list.map((r) => r.flapsPerSec).filter(Number.isFinite)),
+        stimPerSec: mean(list.map((r) => r.stimPerSec).filter(Number.isFinite)),
         latencyMedianMs: mean(list.map((r) => r.latencyMedianMs).filter(Number.isFinite)),
         latencyMeanMs: mean(list.map((r) => r.latencyMeanMs).filter(Number.isFinite)),
         latencyP95Ms: mean(list.map((r) => r.latencyP95Ms).filter(Number.isFinite)),
@@ -396,7 +406,7 @@ export function summariesToCSV(summaries: readonly ConditionSummary[]): string {
   const cols: (keyof ConditionSummary)[] = [
     'conditionId', 'label', 'trials', 'meanScore', 'maxScore', 'medianScore',
     'meanSurvivalMs', 'medianSurvivalMs', 'deaths', 'meanIntents', 'meanStimRequested',
-    'meanStimRejected', 'commandSuccessRate', 'meanMissed',
+    'meanStimRejected', 'commandSuccessRate', 'meanMissed', 'flapsPerSec', 'stimPerSec',
     'latencyMedianMs', 'latencyMeanMs', 'latencyP95Ms', 'latencyJitterMs',
   ];
   const rows = [cols.join(',')];
@@ -418,7 +428,7 @@ export function resultsToCSV(results: readonly TrialResult[]): string {
   const cols: (keyof TrialResult)[] = [
     'conditionId', 'label', 'seed', 'score', 'survivalMs', 'survivedToEnd', 'flaps',
     'intents', 'stimRequested', 'stimRejected', 'movements', 'missed', 'unattributed',
-    'commandSuccessRate', 'latencyMedianMs', 'latencyMeanMs', 'latencyP95Ms', 'latencyJitterMs',
+    'commandSuccessRate', 'flapsPerSec', 'stimPerSec', 'latencyMedianMs', 'latencyMeanMs', 'latencyP95Ms', 'latencyJitterMs',
   ];
   const rows = [cols.join(',')];
   for (const r of results) {

@@ -18,6 +18,8 @@ export interface Pipe {
 export class PipeField {
   private pipes: Pipe[] = [];
   private nextId = 0;
+  /** Centre of the most recently spawned gap, for `maxGapCenterStep`. */
+  private lastCenter: number | null = null;
 
   constructor(
     private readonly config: GameConfig,
@@ -29,14 +31,27 @@ export class PipeField {
   reset(): void {
     this.pipes = [];
     this.nextId = 0;
+    this.lastCenter = null;
     this.spawn(this.config.width + this.config.firstPipeOffset);
   }
 
   private spawn(x: number): void {
-    const { height, gapMargin, pipeGap } = this.config;
+    const { height, gapMargin, pipeGap, maxGapCenterStep } = this.config;
     const minCenter = gapMargin + pipeGap / 2;
     const maxCenter = height - gapMargin - pipeGap / 2;
-    const center = this.rng.range(minCenter, maxCenter);
+
+    // Draw the centre from the full range, then pull it back towards the
+    // previous gap if the step would be too large. Clamping rather than
+    // re-drawing keeps exactly one RNG call per pipe, so the course stays
+    // reproducible in the same number of draws regardless of the limit.
+    let center = this.rng.range(minCenter, maxCenter);
+    if (maxGapCenterStep > 0 && this.lastCenter !== null) {
+      const lo = Math.max(minCenter, this.lastCenter - maxGapCenterStep);
+      const hi = Math.min(maxCenter, this.lastCenter + maxGapCenterStep);
+      center = Math.max(lo, Math.min(hi, center));
+    }
+    this.lastCenter = center;
+
     this.pipes.push({
       id: this.nextId++,
       x,

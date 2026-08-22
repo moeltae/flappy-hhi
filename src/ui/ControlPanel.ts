@@ -1,5 +1,7 @@
 import type { AppConfig, InputDeviceId } from '../app/Config.ts';
 import { DELAY_PRESETS, getMode, MODES, type ModeId } from '../app/Modes.ts';
+import { DIFFICULTY_PRESETS, maxReachableGapStep } from '../game/Difficulty.ts';
+import { flapApexRise, terminalVelocity } from '../game/Physics.ts';
 import { button, checkbox, el, numberField, panel, select, slider } from './dom.ts';
 
 export interface ControlPanelCallbacks {
@@ -38,6 +40,13 @@ export class ControlPanel {
   private connectDeviceBtn: HTMLButtonElement;
   private connectStimBtn: HTMLButtonElement;
   private latencySlider: { row: HTMLElement; set: (v: number) => void };
+  private gravitySlider!: { row: HTMLElement; set: (v: number) => void };
+  private dragSlider!: { row: HTMLElement; set: (v: number) => void };
+  private impulseSlider!: { row: HTMLElement; set: (v: number) => void };
+  private spacingSlider!: { row: HTMLElement; set: (v: number) => void };
+  private gapStepSlider!: { row: HTMLElement; set: (v: number) => void };
+  private flightNote!: HTMLElement;
+  private gapStepNote!: HTMLElement;
   private jitterSlider: { row: HTMLElement; set: (v: number) => void };
   private botLatencySlider: { row: HTMLElement; set: (v: number) => void };
 
@@ -71,32 +80,141 @@ export class ControlPanel {
 
     // ---------------------------------------------------------------- game --
     const gamePanel = panel('Game');
+
+    const presetRow = el('div', 'button-row wrap');
+    for (const preset of DIFFICULTY_PRESETS) {
+      const b = button(
+        `${preset.label} · ${preset.measuredFlapsPerSec.toFixed(2)}/s`,
+        () => {
+          Object.assign(config.game, preset.config);
+          cb.onConfigChanged();
+          this.syncGameSliders();
+          cb.onRestart();
+        },
+        'btn-chip',
+      );
+      b.title = preset.description;
+      presetRow.appendChild(b);
+    }
+    gamePanel.body.append(
+      presetRow,
+      el(
+        'p',
+        'hint',
+        'Rates are measured, not estimated: flaps per second a direct bot actually needed ' +
+          'over 10 seeds × 90 s. In a mediated run that is the stimulation rate.',
+      ),
+    );
+
+    this.gravitySlider = slider('Gravity', config.game.gravity, 0, 2200, 10, (v) => {
+      config.game.gravity = v;
+      cb.onConfigChanged();
+      this.syncGameSliders();
+    }, (v) => `${v} px/s²`);
+    this.dragSlider = slider('Drag', config.game.drag, 0, 4, 0.1, (v) => {
+      config.game.drag = v;
+      cb.onConfigChanged();
+      this.syncGameSliders();
+    }, (v) => (v === 0 ? 'none' : `${v.toFixed(1)} /s`));
+    this.impulseSlider = slider('Flap impulse', -config.game.flapImpulse, 100, 700, 10, (v) => {
+      config.game.flapImpulse = -v;
+      cb.onConfigChanged();
+      this.syncGameSliders();
+    }, (v) => `${v} px/s`);
+    this.spacingSlider = slider('Pipe spacing', config.game.pipeSpacing, 160, 480, 10, (v) => {
+      config.game.pipeSpacing = v;
+      cb.onConfigChanged();
+      this.syncGameSliders();
+    }, (v) => `${v} px`);
+    this.gapStepSlider = slider('Max gap step', config.game.maxGapCenterStep, 0, 400, 10, (v) => {
+      config.game.maxGapCenterStep = v;
+      cb.onConfigChanged();
+      this.syncGameSliders();
+    }, (v) => (v === 0 ? 'unlimited' : `${v} px`));
+
+    this.flightNote = el('p', 'hint');
+
     gamePanel.body.append(
       numberField('Seed', config.game.seed, (v) => {
         config.game.seed = Math.floor(v);
         cb.onConfigChanged();
         cb.onRestart();
       }, { min: 0, step: 1, hint: 'Same seed = same pipe course. Restart to apply.' }).row,
-      slider('Pipe gap', config.game.pipeGap, 90, 280, 5, (v) => {
+      slider('Pipe gap', config.game.pipeGap, 90, 300, 5, (v) => {
         config.game.pipeGap = v;
         cb.onConfigChanged();
       }, (v) => `${v} px`).row,
       slider('Pipe speed', config.game.pipeSpeed, 60, 260, 5, (v) => {
         config.game.pipeSpeed = v;
         cb.onConfigChanged();
+        this.syncGameSliders();
       }, (v) => `${v} px/s`).row,
-      slider('Gravity', config.game.gravity, 500, 2200, 25, (v) => {
-        config.game.gravity = v;
+      this.gravitySlider.row,
+      this.dragSlider.row,
+      this.impulseSlider.row,
+      this.spacingSlider.row,
+      this.flightNote,
+    );
+
+    // ------------------------------------------------------------ forgiveness
+    const forgivePanel = panel('Forgiveness (invisible on screen)');
+    this.gapStepNote = el('p', 'hint');
+    forgivePanel.body.append(
+      el(
+        'p',
+        'hint',
+        'These make the game survivable without changing a pixel. They buy tolerance, ' +
+          'not quiet — the flap rate is set by the flight model above.',
+      ),
+      this.gapStepSlider.row,
+      this.gapStepNote,
+      slider('Hitbox size', config.game.hitboxScale, 0.4, 1, 0.05, (v) => {
+        config.game.hitboxScale = v;
         cb.onConfigChanged();
-      }, (v) => `${v} px/s²`).row,
-      slider('Flap impulse', -config.game.flapImpulse, 200, 700, 10, (v) => {
-        config.game.flapImpulse = -v;
+      }, (v) => `${(v * 100).toFixed(0)}% of the body`).row,
+      slider('Collision grace', config.game.collisionGraceMs, 0, 250, 10, (v) => {
+        config.game.collisionGraceMs = v;
         cb.onConfigChanged();
-      }, (v) => `${v} px/s`).row,
+      }, (v) => (v === 0 ? 'none' : `${v} ms`)).row,
+      el(
+        'p',
+        'hint',
+        'Collision grace is the one that forgives a *late* participant rather than a badly ' +
+          'aimed one: a flap arriving within the window still rescues a clip. Pipes only — ' +
+          'the ground is always fatal.',
+      ),
+    );
+
+    // ------------------------------------------------------------------ look
+    const lookPanel = panel('Look');
+    lookPanel.body.append(
+      (() => {
+        const row = el('div', 'device-row');
+        row.append(
+          el('span', 'device-label', 'Style'),
+          select(
+            [
+              { value: 'arcade' as const, label: '8-bit arcade' },
+              { value: 'lab' as const, label: 'Lab (flat, high contrast)' },
+            ],
+            config.renderTheme,
+            (v) => {
+              config.renderTheme = v;
+              cb.onConfigChanged();
+            },
+          ),
+        );
+        return row;
+      })(),
       checkbox('Show what the bot sees', config.showBotVision, (v) => {
         config.showBotVision = v;
         cb.onConfigChanged();
       }),
+      el(
+        'p',
+        'hint',
+        'Lab look drops the scenery for maximum overlay contrast — use it for figures.',
+      ),
     );
 
     // ----------------------------------------------------------------- bot --
@@ -121,10 +239,10 @@ export class ControlPanel {
         config.bot.minIntentIntervalMs = v;
         cb.onConfigChanged();
       }, (v) => `${v} ms`).row,
-      slider('Aim offset below gap centre', config.bot.aimOffset, -40, 80, 1, (v) => {
-        config.bot.aimOffset = v;
+      slider('Aim below gap centre', config.bot.aimFraction, -0.5, 1.2, 0.05, (v) => {
+        config.bot.aimFraction = v;
         cb.onConfigChanged();
-      }, (v) => `${v} px`).row,
+      }, (v) => `${v.toFixed(2)} × flap arc`).row,
       slider('Dead band', config.bot.deadband, 0, 40, 1, (v) => {
         config.bot.deadband = v;
         cb.onConfigChanged();
@@ -285,10 +403,11 @@ export class ControlPanel {
     );
 
     this.root.append(
-      modePanel.root, gamePanel.root, botPanel.root, humanPanel.root,
-      safetyPanel.root, hhiPanel.root, sessionPanel.root,
+      modePanel.root, gamePanel.root, forgivePanel.root, lookPanel.root, botPanel.root,
+      humanPanel.root, safetyPanel.root, hhiPanel.root, sessionPanel.root,
     );
 
+    this.syncGameSliders();
     this.refresh();
   }
 
@@ -336,6 +455,61 @@ export class ControlPanel {
           },
         ),
       );
+    }
+  }
+
+  /**
+   * Push slider positions back from the config (a preset may have moved them)
+   * and refresh the two derived readouts.
+   *
+   * The readouts matter more than they look. Sink rate and flap arc are what
+   * actually determine how often a participant gets stimulated, and the
+   * reachability figure is the difference between a hard course and an
+   * impossible one — a gap step larger than the bird can descend in the time
+   * available cannot be flown by any controller, human or otherwise.
+   */
+  syncGameSliders(): void {
+    const g = this.config.game;
+    this.gravitySlider.set(g.gravity);
+    this.dragSlider.set(g.drag);
+    this.impulseSlider.set(-g.flapImpulse);
+    this.spacingSlider.set(g.pipeSpacing);
+    this.gapStepSlider.set(g.maxGapCenterStep);
+
+    const sink = terminalVelocity(g);
+    const rise = flapApexRise(g);
+    const secondsBetween = g.pipeSpacing / Math.max(1, g.pipeSpeed);
+
+    if (g.gravity <= 0) {
+      this.flightNote.textContent =
+        'Gravity is zero: nothing pulls the bird down, so it can only ever climb and any ' +
+        'gap below it is unreachable. Useful as a limit case; not a playable course.';
+      this.flightNote.className = 'hint tone-warn';
+    } else if (g.drag <= 0) {
+      this.flightNote.textContent =
+        `No drag: the bird accelerates to ${sink.toFixed(0)} px/s rather than settling. ` +
+        `Flap arc ${rise.toFixed(0)} px. Add drag to make low gravity worth anything.`;
+      this.flightNote.className = 'hint';
+    } else {
+      this.flightNote.textContent =
+        `Sink rate ${sink.toFixed(0)} px/s · flap arc ${rise.toFixed(0)} px · ` +
+        `${secondsBetween.toFixed(2)} s between pipes.`;
+      this.flightNote.className = 'hint';
+    }
+
+    const reachable = maxReachableGapStep(g);
+    const step = g.maxGapCenterStep > 0 ? g.maxGapCenterStep : Infinity;
+    const span = g.height - 2 * g.gapMargin - g.pipeGap;
+    const effective = Math.min(step, span);
+    if (effective > reachable) {
+      this.gapStepNote.textContent =
+        `Gaps can step ${effective.toFixed(0)} px but the bird can only descend about ` +
+        `${reachable.toFixed(0)} px between pipes. Some courses will be unflyable.`;
+      this.gapStepNote.className = 'hint tone-bad';
+    } else {
+      this.gapStepNote.textContent =
+        `Reachable: the bird can descend about ${reachable.toFixed(0)} px between pipes.`;
+      this.gapStepNote.className = 'hint';
     }
   }
 

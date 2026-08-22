@@ -45,13 +45,19 @@ export interface BotDecision {
 
 export interface BotParams {
   /**
-   * Where to aim relative to the gap centre, px (positive = below centre).
+   * Where to aim relative to the gap centre, as a fraction of the flap's apex
+   * rise (positive = below centre).
    *
-   * A flap raises the bird ~`flapApexRise` px, so the bird's steady state is a
-   * sawtooth that sits *above* whatever line triggers the flap. Aiming a little
-   * below centre puts that sawtooth in the middle of the gap.
+   * A flap raises the bird by `flapApexRise` px, so the steady state is a
+   * sawtooth spanning roughly [target - rise, target]. Aiming half a rise below
+   * the gap centre puts that sawtooth in the middle of the gap.
+   *
+   * Expressed as a fraction rather than in pixels on purpose: the apex rise
+   * changes by a factor of three across the difficulty presets, and a fixed
+   * pixel offset that centres the sawtooth in one of them puts the bird into
+   * the pipe lip in another. This value survives dragging the gravity slider.
    */
-  aimOffset: number;
+  aimFraction: number;
   /**
    * Dead band around the target, px. Larger = fewer, coarser flaps -- and in
    * stimulated mode every flap is a real stimulation delivered to a person, so
@@ -93,9 +99,19 @@ export interface BotParams {
   /**
    * Beyond this distance to the next pipe (px), blend the aim point towards the
    * pipe *after* it, so a large vertical step is already being absorbed when it
-   * arrives instead of being met at terminal velocity.
+   * arrives instead of being met at the last moment.
    */
   lookaheadDistance: number;
+  /**
+   * How strongly to blend towards the upcoming gap, 0..1.
+   *
+   * This matters far more at low gravity than at high. The bird can only
+   * descend at its steady sink rate, so a big drop between two gaps has to be
+   * started early; with a weak blend the bot notices the drop only once the
+   * pipe is close and then physically cannot get down in time. Raising this is
+   * what makes the low-stimulation presets flyable at all.
+   */
+  lookaheadWeight: number;
   /** Sample a forecast path for the canvas overlay. Off in headless trials. */
   collectPath: boolean;
 }
@@ -111,7 +127,7 @@ export interface BotParams {
  * rate fatal.
  */
 export const DEFAULT_BOT_PARAMS: BotParams = {
-  aimOffset: 15,
+  aimFraction: 0.45,
   deadband: 4,
   latencyMs: 0,
   latencyCompensation: true,
@@ -121,6 +137,7 @@ export const DEFAULT_BOT_PARAMS: BotParams = {
   ceilingMargin: 24,
   floorMargin: 90,
   lookaheadDistance: 170,
+  lookaheadWeight: 1,
   collectPath: true,
 };
 
@@ -321,20 +338,53 @@ export class BotController implements Controller {
     return predict(state.birdY, state.birdVelocityY, this.config, seconds);
   }
 
+  /**
+   * Aim point: gap centre, biased down by a fraction of the flap arc, and
+   * clamped so the bias can never push the target outside the gap itself.
+   */
+  private aimOffset(state: GameState): number {
+    const rise = flapApexRise(this.config);
+    if (!Number.isFinite(rise)) return 0;
+    const halfGap = (state.nextPipeGapBottom - state.nextPipeGapTop) / 2;
+    const room = Math.max(0, halfGap - state.collisionRadius - 6);
+    return Math.max(-room, Math.min(room, rise * this.params.aimFraction));
+  }
+
+  /**
+   * Where to steer.
+   *
+   * Starts at the gap centre, biased down by a fraction of the flap arc, then
+   * pulled towards the gap *after* it -- and finally clamped back inside the
+   * gap the bird is actually about to fly through.
+   *
+   * That clamp is what makes the anticipation safe. The bird can only descend
+   * at its steady sink rate, so at low gravity a big drop between two gaps has
+   * to be started a pipe early or it is physically unreachable. Aiming at the
+   * far gap directly would pull the bird out of the near one; aiming at the
+   * near gap's *low edge* pre-positions for the drop while still guaranteeing
+   * passage. Adding this clamp took the low-gravity presets from unflyable to
+   * comfortable.
+   */
   private computeTarget(state: GameState, gapCenterY: number, distance: number): number {
     const p = this.params;
-    let target = gapCenterY;
+    let target = gapCenterY + this.aimOffset(state);
 
     if (distance > p.lookaheadDistance && state.pipes.length > 1) {
       const upcoming = state.pipes.find((pipe) => pipe.x > state.nextPipeX);
       if (upcoming) {
         const upcomingCenter = (upcoming.gapTop + upcoming.gapBottom) / 2;
         const blend =
-          Math.min(1, (distance - p.lookaheadDistance) / Math.max(1, this.config.pipeSpacing)) * 0.5;
-        target = gapCenterY * (1 - blend) + upcomingCenter * blend;
+          Math.min(1, (distance - p.lookaheadDistance) / Math.max(1, this.config.pipeSpacing)) *
+          p.lookaheadWeight;
+        target = target * (1 - blend) + upcomingCenter * blend;
       }
     }
-    return target + p.aimOffset;
+
+    // Never aim outside the gap in front of us, however inviting the next one is.
+    const pad = state.collisionRadius + 6;
+    const lo = state.nextPipeGapTop + pad;
+    const hi = state.nextPipeGapBottom - pad;
+    return hi > lo ? Math.max(lo, Math.min(hi, target)) : (lo + hi) / 2;
   }
 
   private forecastPath(

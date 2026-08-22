@@ -49,8 +49,10 @@ the stimulator is a `MockStimulator`, connected to nothing, producing nothing.
    (nothing can flap until you do — that is the architecture, not a bug). The
    bot now stimulates a synthetic participant with an 80 ± 20 ms response
    latency and a 95% success rate, and the bird flies through it.
-4. **Turn off "Latency compensation"** and restart. The same bird dies in about
-   four seconds.
+4. **Turn off "Latency compensation"** and restart. The bird mostly survives —
+   and the stimulation rate triples, from ~1.1/s to ~3.1/s. Switch the Game
+   panel to the **Classic** preset and it dies in four seconds instead. Both
+   readings are the same effect; see [the stimulation budget](#the-stimulation-budget).
 5. **Run comparison** — every condition, headless, in about a second.
 6. **Export JSON**, then **Replay current session** at 0.1× and watch the four
    frames between a decision and the hand arriving.
@@ -78,33 +80,36 @@ others, for roughly 50× the CPU. It was removed. The rule is the controller.
 
 ### Measured performance
 
-`npm run bench` — 10 seeds × 60 s per condition, on a virtual clock:
+`npm run bench` — 10 seeds × 60 s per condition, on a virtual clock, on the
+default **Balanced** course:
 
 ```
-condition                                    mean score  max  survival  deaths  stim/trial  success  missed  latency  jitter
-Direct bot (no actuator)                           31.0   31     60.0s    0/10           0        -     0.0        -       -
-Bot + 50 ms delay                                  31.0   31     60.0s    0/10         161    99.6%     0.0     50ms     4ms
-Bot + 100 ms delay                                 31.0   31     60.0s    0/10         161    99.5%     0.0    100ms     4ms
-Bot + 150 ms delay                                 27.9   31     54.4s    1/10         145    99.4%     0.0    151ms     4ms
-Bot + 100 ms delay, NO compensation                 0.0    0      4.1s   10/10          27    98.9%     0.0    107ms     4ms
-Bot + simulated human noise (80±20 ms, 95%)        28.0   31     54.6s    1/10         205    51.9%    97.0     86ms    20ms
-Bot + 200 ms delay                                 25.6   31     50.3s    2/10         135    99.4%     0.0    201ms     4ms
-Bot + slow noisy human (150±30 ms, 90%)             6.3   23     15.7s   10/10          63    51.5%    28.9    158ms    32ms
+condition                                    mean score  survival  deaths  flaps/s  stim/s  success  latency  jitter
+Direct bot (no actuator)                           28.0     60.0s    0/10     1.11    0.00        -        -       -
+Bot + 50 ms delay                                  28.0     60.0s    0/10     1.13    1.13    99.9%     50ms     4ms
+Bot + 100 ms delay                                 28.0     60.0s    0/10     1.11    1.12    99.9%    100ms     4ms
+Bot + 150 ms delay                                 28.0     60.0s    0/10     1.11    1.11    99.8%    150ms     4ms
+Bot + 200 ms delay                                 28.0     60.0s    0/10     1.11    1.11    99.9%    200ms     4ms
+Bot + 100 ms delay, NO compensation                25.5     55.0s    2/10     3.09    3.09   100.0%    101ms     4ms
+Bot + simulated human noise (80±20 ms, 95%)        28.0     60.0s    0/10     0.89    1.46    60.7%     87ms    21ms
+Bot + slow noisy human (150±30 ms, 90%)            27.2     58.4s    1/10     1.01    1.65    61.4%    155ms    30ms
 ```
 
-A score of 31 is the ceiling — that is every pipe in 60 seconds.
+A score of 28 is the ceiling — every pipe in 60 seconds.
 
-Two things in that table are worth dwelling on:
+Three things in that table are worth dwelling on:
 
-- **Compensation is the whole game.** 100 ms of delay costs nothing when the bot
-  knows about it and kills the bird in four seconds when it does not.
-- **A noisy participant loses half the commands.** The `human-sim` row asks for
-  205 stimulations and gets 106 movements. That is not the model's 95% success
+- **Compensation is the whole game.** Its absence at 100 ms triples the
+  stimulation rate, 1.11 → 3.09 per second, and starts killing runs.
+- **A noisy participant loses 40% of commands.** The `human-sim` row asks for
+  1.46 stimuli/s and gets 0.89 flaps/s. That is not the model's 95% success
   rate — it is the participant's 120 ms refractory period colliding with a bot
   that wants to correct more often than a body can respond. The bird survives
-  anyway. The gap between "commands issued" and "movements produced" is itself
-  an experimental observable, and it is why `intents`, `requested`, `movements`,
-  and `missed` are four separate counters rather than one.
+  anyway. The gap between commands issued and movements produced is itself an
+  observable, and it is why `intents`, `requested`, `movements` and `missed` are
+  four separate counters.
+- **`stim/s` is the column that decides whether a protocol is acceptable.**
+  Every one of those stimulations is delivered to a person.
 
 ### Parameters that turn out to matter
 
@@ -121,6 +126,68 @@ from (p95 − median) of the measured response distribution.
 tick whenever stimulation is in the loop. Asking faster than the safety layer
 will allow just fills the log with rejections and leaves the bot believing in
 impulses that were never dispatched.
+
+---
+
+## The stimulation budget
+
+Every flap in a mediated run is a real electrical stimulus delivered to a
+person, so **how often the bot has to flap is an ethical budget, not a taste
+setting**. It is the first thing to tune, and the dashboard shows it live.
+
+Four presets, one click each in the Game panel. The rates are measured — flaps
+per second a direct bot actually needed over 10 seeds × 90 s, not estimates:
+
+| preset | flaps/s | vs Classic | what it costs |
+|---|---|---|---|
+| Classic | 2.66 | — | the original undamped course |
+| **Balanced** (default) | **1.11** | 2.4× quieter | slightly wider pipe spacing |
+| Quiet | 0.96 | 2.8× quieter | floatier flight, 300 px spacing |
+| Minimal stimulation | 0.59 | 4.5× quieter | noticeably floaty |
+
+### What actually reduces the rate, and what it costs
+
+The rate is set by how long the bird can coast between corrections. Two levers
+move it, and **both are visible on screen** — there is no invisible setting that
+makes a bird flap half as often, and it is worth being upfront about that:
+
+- **Sink rate** (`gravity / drag`). The big lever. Low gravity *on its own does
+  not work*: the bird just accelerates into a dive more slowly, and still needs
+  constant rescuing. It has to be paired with **drag**, which gives it a steady
+  sink rate instead of an accelerating one. That is why `drag` exists.
+- **Pipe spacing.** Not optional at low gravity. A slow-sinking bird physically
+  cannot descend between two closely spaced gaps, and nothing much below
+  1 flap/s survives at the classic 240 px spacing at *any* gravity. The UI shows
+  how far the bird can descend between pipes and warns when the course has been
+  made impossible rather than merely hard.
+
+Three further levers *are* invisible, but they buy survival rather than quiet:
+`maxGapCenterStep` (caps the vertical jump between consecutive gaps — every pipe
+still looks randomly placed), `hitboxScale` (shrinks the collision circle inside
+the sprite), and `collisionGraceMs` (a flap arriving slightly late still rescues
+a clip). That last one is the one that specifically forgives a *slow
+participant* rather than a badly aimed bot.
+
+**Gravity can be set to 0.** It is allowed because it is a legitimate limit to
+probe, but the flap is then the only force in the world: the bird can only ever
+climb, and any gap below it is unreachable. The UI says so rather than silently
+letting you build an unplayable course.
+
+### A gentle course is a less sensitive experiment
+
+Difficulty is also the study's sensitivity, and that is worth choosing
+deliberately. At 120 ms of *uncompensated* delay:
+
+| course | outcome |
+|---|---|
+| Classic | dead in 4 s |
+| Balanced | survives, at 3.2 stimuli/s instead of 1.1 |
+| Quiet | survives, at 2.2 stimuli/s instead of 1.0 |
+
+The latency effect does not disappear on a gentle course — it moves out of the
+survival time and into the stimulation count. For this experiment that is
+arguably the better dependent variable: it is measurable without ever letting
+the participant crash, and it is denominated in the currency that matters.
 
 ---
 
@@ -287,6 +354,23 @@ holds.
 
 ---
 
+## The artwork
+
+Original work for this project, authored as text: `Sprites.ts` holds the bird as
+three 21 × 15 grids of characters keyed to a palette, so a researcher can read
+the sprite, edit it, and know exactly what will be drawn. The scene is rendered
+into an offscreen buffer at one pixel per art pixel and upscaled by an integer
+factor with nearest-neighbour filtering; the instrument overlay is drawn
+afterwards at full device resolution so the text stays sharp and the lines stay
+thin. There is a `Lab` look one click away that drops the scenery entirely, for
+figures where the aim point and the prediction have to be unambiguous.
+
+No sprites were taken from Flappy Bird. Most of the "CC0 flappy bird" asset
+packs in circulation are the original game's art re-uploaded by someone who does
+not own it, and a CC0 tag from a non-author is worth nothing.
+
+---
+
 ## Architecture
 
 ```
@@ -295,10 +379,13 @@ src/
   game/
     GameState.ts               the typed state API + config
     GameEngine.ts              deterministic fixed-timestep simulation
-    Physics.ts                 integration + the prediction the bot relies on
+    Physics.ts                 damped integration + the prediction the bot uses
     Pipes.ts                   seeded pipe field
+    Difficulty.ts              presets, and the stimulation-budget arithmetic
     Rng.ts                     mulberry32; the only randomness in the project
-    Renderer.ts                canvas, including the bot-vision overlay
+    Renderer.ts                canvas: 8-bit scene + sharp instrument overlay
+    Sprites.ts                 hand-authored pixel art as editable text
+    Backdrop.ts                parallax sky, clouds, bushes, scrolling ground
   controllers/
     Controller.ts              the interface, and the intent/execution rule
     KeyboardController.ts  MouseController.ts
