@@ -1,0 +1,21 @@
+{
+  "name": "flappy-hhi",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Experimental Flappy Bird for human-machine-interface research (EMG + Backyard Brains HHI)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "bench": "tsx scripts/bench.ts",
+    "test": "tsx scripts/test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.2.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}
